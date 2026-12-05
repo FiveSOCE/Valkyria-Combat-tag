@@ -1,11 +1,11 @@
 # A PvP hit keeps both the attacker and victim in combat for this many seconds.
 # Any new qualifying PvP damage refreshes both players back to the full duration.
-tag-duration-seconds: 10
+tag-duration-seconds: 60
 
 commands:
   # Empty by default: normal players cannot use any commands while tagged.
   # Add bare command roots such as "msg" or "help" only if you intentionally want exceptions.
-  allowed-while-tagged: []
+  allowed-while-tagged: [backpack]
 
 messages:
   enter: "&cYou are now in combat with &f%opponent%&c for &f%seconds%s&c."

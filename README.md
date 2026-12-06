@@ -9,11 +9,15 @@ Rolling PvP combat tags, command lockdown and MiraFly shutdown for the Mira ecos
 | **Paper 1.18.2** | 17 | `MiraCombattag_1.18.2.jar` | [Download 1.18.2 JAR](https://github.com/FiveSOCE/Valkyria-Combat-tag/releases/download/dev-1.18.2/MiraCombattag_1.18.2.jar) |
 | **Paper 1.21.11–26.3** | Java 21 baseline; Paper 26.3 requires Java 25 | `ValkyriaCombatTag_1.21.11-26.3.jar` | [Download modern JAR](https://github.com/FiveSOCE/Valkyria-Combat-tag/releases/download/valkyria-modern-1.21.11-26.3/ValkyriaCombatTag_1.21.11-26.3.jar) |
 
-**Build status:** Updated modern release published by [CI run 47574351603](https://github.com/FiveSOCE/Valkyria-Combat-tag/actions/runs/47574351603), source `0ccecae`. In-game testing remains outstanding.
+**Build status:** Latest update tracked in [GitHub Actions](https://github.com/FiveSOCE/Valkyria-Combat-tag/actions/runs/47662687296). Verify successful publication before installing. In-game testing remains outstanding.
 
 **Installation:** Back up plugin data, remove older JAR copies and install only the build matching your server. Never install both builds together.
 
 [Legacy source](https://github.com/FiveSOCE/Valkyria-Combat-tag/tree/compat/1.18.2) · [Modern source](https://github.com/FiveSOCE/Valkyria-Combat-tag) · [All releases](https://github.com/FiveSOCE/Valkyria-Combat-tag/releases)
+
+## Teleport request restrictions
+
+While combat tagged, players cannot send, accept, decline or cancel teleport requests using the covered Essentials command roots and aliases, including namespaced commands and Core chat buttons. These restrictions override the normal command bypass permission and configurable allowlist. The default tag duration is 60 seconds; backpack remains allowed by the default configuration.
 
 ## Dependencies and installation
 
@@ -33,7 +37,7 @@ When actual uncancelled PvP damage occurs:
 - the attacking player is tagged
 - both players receive the same full combat duration
 - another qualifying PvP hit refreshes both players back to the full duration
-- default duration is 10 seconds
+- default duration is 60 seconds
 
 MiraCombatTag only reacts after Bukkit/Paper reports real damage. Cancelled attacks and zero-damage hits do not create combat state.
 

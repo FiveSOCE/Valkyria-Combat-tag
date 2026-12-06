@@ -109,8 +109,12 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
     public void onCommand(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
         if (!service.inCombat(player.getUniqueId())) return;
-        if (player.hasPermission("miracombattag.bypass.commands")) return;
-        if (isAllowedCommand(event.getMessage())) return;
+        // Teleport requests must not be sent or resolved while tagged, even if
+        // an administrator accidentally adds one to the normal command allowlist.
+        if (!isTeleportRequestCommand(event.getMessage())) {
+            if (player.hasPermission("miracombattag.bypass.commands")) return;
+            if (isAllowedCommand(event.getMessage())) return;
+        }
 
         event.setCancelled(true);
 
@@ -152,6 +156,21 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
 
     private boolean safeZone(Player player) {
         return factions.isSafeZone(player.getLocation());
+    }
+
+    private static final Set<String> TELEPORT_REQUEST_COMMANDS = Set.of(
+            "tpa", "tpahere", "tpaccept", "tpdeny", "tpcancel",
+            "etpa", "etpahere", "etpaccept", "etpdeny", "etpcancel",
+            "teleportrequest", "teleporthere", "tpask", "tpyes", "tpno",
+            "teleportaccept", "teleportdeny", "tpacancel", "tpacceptall");
+
+    private boolean isTeleportRequestCommand(String raw) {
+        if (raw == null || raw.isBlank()) return false;
+        String command = raw.startsWith("/") ? raw.substring(1) : raw;
+        String root = command.trim().split("\\s+", 2)[0].toLowerCase(Locale.ROOT);
+        int namespace = root.lastIndexOf(':');
+        if (namespace >= 0) root = root.substring(namespace + 1);
+        return TELEPORT_REQUEST_COMMANDS.contains(root);
     }
 
     private boolean isAllowedCommand(String raw) {

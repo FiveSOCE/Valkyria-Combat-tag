@@ -9,7 +9,7 @@ Rolling PvP combat tags, command lockdown and MiraFly shutdown for the Mira ecos
 | **Paper 1.18.2** | 17 | `MiraCombattag_1.18.2.jar` | [Download 1.18.2 JAR](https://github.com/FiveSOCE/Valkyria-Combat-tag/releases/download/dev-1.18.2/MiraCombattag_1.18.2.jar) |
 | **Paper 1.21.11–26.3** | Java 21 baseline; Paper 26.3 requires Java 25 | `ValkyriaCombatTag_1.21.11-26.3.jar` | [Download modern JAR](https://github.com/FiveSOCE/Valkyria-Combat-tag/releases/download/valkyria-modern-1.21.11-26.3/ValkyriaCombatTag_1.21.11-26.3.jar) |
 
-**Build status:** Latest update tracked in [GitHub Actions](https://github.com/FiveSOCE/Valkyria-Combat-tag/actions/runs/47662687296). Verify successful publication before installing. In-game testing remains outstanding.
+**Build status:** Latest QOL source `57a0e5e` passed [CI run 47662687296](https://github.com/FiveSOCE/Valkyria-Combat-tag/actions/runs/47662687296) and the modern JAR is published. Release asset SHA-256: `4af0d446486479d46aa8f809f2e5ead303d5a444e70f0853bc8d69cf3d462684`. In-game testing remains outstanding.
 
 **Installation:** Back up plugin data, remove older JAR copies and install only the build matching your server. Never install both builds together.
 

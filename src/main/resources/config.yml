@@ -1,6 +1,11 @@
 # A PvP hit keeps both the attacker and victim in combat for this many seconds.
 # Any new qualifying PvP damage refreshes both players back to the full duration.
-tag-duration-seconds: 60
+tag-duration-seconds: 30
+
+actionbar:
+  enabled: true
+  refresh-ticks: 20
+  format: '&c&lCOMBAT &8| &f%time%s &8| &cOpponent: &f%opponent%'
 
 commands:
   # Empty by default: normal players cannot use any commands while tagged.

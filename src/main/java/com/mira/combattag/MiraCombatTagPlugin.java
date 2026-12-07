@@ -76,7 +76,7 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
         getServer().getPluginManager().registerEvents(this, this);
 
         maintenanceTask = getServer().getScheduler().runTaskTimer(
-                this, service::maintenance, 1L, 5L);
+                this, service::maintenance, 1L, Math.max(1L, getConfig().getLong("actionbar.refresh-ticks", 20L)));
 
         getLogger().info("ValkyriaCombatTag v" + getPluginMeta().getVersion() + " enabled.");
     }
@@ -311,7 +311,7 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
 
         void tagPair(Player attacker, Player victim) {
             long durationMillis = Math.max(
-                    1L, getConfig().getLong("tag-duration-seconds", 10L)) * 1000L;
+                    1L, getConfig().getLong("tag-duration-seconds", 30L)) * 1000L;
             long expires = System.currentTimeMillis() + durationMillis;
 
             tagOne(attacker, victim.getUniqueId(), victim.getName(), expires);
@@ -380,6 +380,12 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
                 }
 
                 Player online = Bukkit.getPlayer(playerId);
+                if (online != null && online.isOnline() && getConfig().getBoolean("actionbar.enabled", true)) {
+                    String opponent = java.util.Objects.toString(Bukkit.getOfflinePlayer(state.opponent()).getName(), "Unknown");
+                    String bar = getConfig().getString("actionbar.format", "&c&lCOMBAT &8| &f%time%s &8| &cOpponent: &f%opponent%")
+                            .replace("%time%", Long.toString(Math.max(0,(state.expiresAtMillis()-now+999)/1000))).replace("%opponent%", opponent);
+                    online.sendActionBar(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacyAmpersand().deserialize(bar));
+                }
                 if (online != null && online.isOnline()
                         && fly != null && fly.active(playerId)) {
                     disableFly(online, false);
@@ -392,6 +398,7 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
 
             Player online = Bukkit.getPlayer(playerId);
             if (online != null && online.isOnline()) {
+                if (getConfig().getBoolean("actionbar.enabled", true)) online.sendActionBar(net.kyori.adventure.text.Component.empty());
                 String text = message("messages.expired",
                         "&aYou are no longer in combat.");
                 if (!text.isBlank()) send(online, text);
@@ -409,7 +416,7 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
         }
 
         private long tagSeconds() {
-            return Math.max(1L, getConfig().getLong("tag-duration-seconds", 10L));
+            return Math.max(1L, getConfig().getLong("tag-duration-seconds", 30L));
         }
     }
 

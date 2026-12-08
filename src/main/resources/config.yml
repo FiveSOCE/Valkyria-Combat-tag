@@ -19,3 +19,8 @@ messages:
   command-blocked: "&cYou cannot use commands while in combat. &7%seconds%s remaining."
   fly-disabled: "&cFlight was disabled because you entered combat."
   expired: "&aYou are no longer in combat."
+
+# Experimental: validate inventory recovery on staging before activation.
+combat-logging:
+  enabled: false
+  timeout-seconds: 120

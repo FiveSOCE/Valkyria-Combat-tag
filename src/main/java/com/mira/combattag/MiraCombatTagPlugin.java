@@ -71,12 +71,13 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
                 this,
                 flyReady ? ModuleHealth.HEALTHY : ModuleHealth.DEGRADED,
                 flyReady
-                        ? "10-second PvP combat tags, command lockdown, SafeZone immunity and MiraFly shutdown ready"
+                        ? "Rolling PvP combat tags, command lockdown, SafeZone immunity and MiraFly shutdown ready"
                         : "Combat tagging ready, but MiraFly is installed without its service API"
         );
 
         getServer().getPluginManager().registerEvents(this, this);
         logout = new CombatLogout(this, service);
+        Objects.requireNonNull(getCommand("combatlogout")).setExecutor((sender,command,label,args)->logout.recoveryCommand(sender,args));
         getServer().getPluginManager().registerEvents(logout, this);
         logoutTask = getServer().getScheduler().runTaskTimer(this, logout, 1L, 20L);
 
@@ -118,7 +119,7 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
         if (!service.inCombat(player.getUniqueId())) return;
         // Teleport requests must not be sent or resolved while tagged, even if
         // an administrator accidentally adds one to the normal command allowlist.
-        if (!isTeleportRequestCommand(event.getMessage())) {
+        if (!isTeleportRequestCommand(event.getMessage()) && !hardBlockedCommand(event.getMessage())) {
             if (player.hasPermission("miracombattag.bypass.commands")) return;
             if (isAllowedCommand(event.getMessage())) return;
         }
@@ -141,6 +142,44 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
         long expires=System.currentTimeMillis()+Math.max(1L,getConfig().getLong("tag-duration-seconds",30L))*1000L;
         service.tagOne(player,opponent,Objects.toString(Bukkit.getOfflinePlayer(opponent).getName(),"Unknown"),expires);
     }
+    boolean canAttackLogout(Player attacker,UUID owner,org.bukkit.Location at) {
+        if(factions.isSafeZone(at)||safeZone(attacker))return false;
+        var a=factions.factionId(attacker.getUniqueId());var b=factions.factionId(owner);
+        if(a.isPresent()&&a.equals(b))return false;
+        return !Set.of("ALLY","MEMBER","OWN","TRUCE").contains(String.valueOf(factions.relation(attacker.getUniqueId(),owner)));
+    }
+    private boolean hardBlockedCommand(String raw){
+        if(raw==null||raw.isBlank())return false;
+        String command=raw.startsWith("/")?raw.substring(1):raw;
+        String[] parts=command.trim().toLowerCase(Locale.ROOT).split("\\s+");
+        String root=parts[0].substring(parts[0].lastIndexOf(':')+1);
+        if(Set.of("home","homes","sethome","back","spawn","warp","warps","rtp","randomtp","heal","feed","fix","repair","ec","enderchest","craft","workbench","anvil","fly","ah","auctionhouse","trade","shop","crate","crates","outpost","o","rv","roam").contains(root))return true;
+        if(root.startsWith("e")&&Set.of("home","homes","sethome","back","spawn","warp","warps","heal","feed","fix","repair","ec","enderchest","craft","workbench","anvil","fly").contains(root.substring(1)))return true;
+        if(Set.of("f","fac","faction","factions").contains(root)&&parts.length>1&&Set.of("home","warp","fly","sethome","setwarp").contains(parts[1]))return true;
+        var registered=Bukkit.getPluginCommand(parts[0]);
+        return registered!=null&&!registered.getName().equalsIgnoreCase(root)&&hardBlockedCanonical(registered.getName());
+    }
+    private boolean hardBlockedCanonical(String name){return Set.of("home","homes","back","spawn","warp","rtp","heal","feed","fix","repair","enderchest","craft","anvil","fly","auctionhouse","trade","shop","crates","outpost","resetvault","roam","tpa","tpahere","tpaccept","tpdeny","tpcancel").contains(name.toLowerCase(Locale.ROOT));}
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
+    public void glide(org.bukkit.event.entity.EntityToggleGlideEvent e){
+        if(e.isGliding()&&e.getEntity() instanceof Player p&&service.inCombat(p.getUniqueId())&&getConfig().getBoolean("restrictions.elytra",true))e.setCancelled(true);
+    }
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
+    public void useItem(org.bukkit.event.player.PlayerInteractEvent e){
+        if(!service.inCombat(e.getPlayer().getUniqueId())||e.getItem()==null)return;
+        var material=e.getItem().getType();
+        if((material==org.bukkit.Material.FIREWORK_ROCKET&&getConfig().getBoolean("restrictions.fireworks",true))||(material==org.bukkit.Material.CHORUS_FRUIT&&getConfig().getBoolean("restrictions.chorus-fruit",true)))e.setCancelled(true);
+    }
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
+    public void consume(org.bukkit.event.player.PlayerItemConsumeEvent e){
+        if(service.inCombat(e.getPlayer().getUniqueId())&&e.getItem().getType()==org.bukkit.Material.CHORUS_FRUIT&&getConfig().getBoolean("restrictions.chorus-fruit",true))e.setCancelled(true);
+    }
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
+    public void teleport(org.bukkit.event.player.PlayerTeleportEvent e){
+        if(service.inCombat(e.getPlayer().getUniqueId())&&e.getCause()==org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.CHORUS_FRUIT&&getConfig().getBoolean("restrictions.chorus-fruit",true))e.setCancelled(true);
+    }
+    @EventHandler(priority=EventPriority.MONITOR)
+    public void died(org.bukkit.event.entity.PlayerDeathEvent e){service.clear(e.getEntity().getUniqueId());}
     private Player resolvePlayerSource(Entity damager) {
         if (damager instanceof Player player) return player;
 
@@ -314,6 +353,7 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
             if (removed == null) return false;
 
             Player online = Bukkit.getPlayer(player);
+            if(online!=null&&getConfig().getBoolean("actionbar.enabled",true))online.sendActionBar(net.kyori.adventure.text.Component.empty());
             Bukkit.getPluginManager().callEvent(
                     new CombatTagChangedEvent(online, player, removed.opponent(),
                             CombatTagChangedEvent.Change.CLEARED, 0L));
@@ -364,6 +404,7 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
             }
 
             disableFly(player, !refreshed);
+            if(getConfig().getBoolean("restrictions.elytra",true)&&player.isGliding())player.setGliding(false);
 
             Bukkit.getPluginManager().callEvent(
                     new CombatTagChangedEvent(

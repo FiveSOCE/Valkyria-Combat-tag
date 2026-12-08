@@ -24,3 +24,7 @@ messages:
 combat-logging:
   enabled: false
   timeout-seconds: 120
+  body:
+    health: 20
+    name: '&c%player% &7(Disconnected)'
+    show-equipment: true

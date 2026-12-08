@@ -21,6 +21,7 @@ final class CombatLogout implements Listener, Runnable {
     private final YamlConfiguration journal = new YamlConfiguration();
     private final Map<UUID,ArmorStand> bodies=new HashMap<>();
     private boolean locked;
+    private final Map<UUID,Chunk> tickets=new HashMap<>();
     CombatLogout(MiraCombatTagPlugin plugin, CombatTagApi tags){
         this.plugin=plugin;this.tags=tags;marker=new NamespacedKey(plugin,"logout_body");
         file=new File(plugin.getDataFolder(),"combat-logout.yml");
@@ -50,6 +51,8 @@ final class CombatLogout implements Listener, Runnable {
         journal.set(k+".deadline",System.currentTimeMillis()+Math.max(1,Math.min(3600,plugin.getConfig().getLong("combat-logging.timeout-seconds",120)))*1000L);
         journal.set(k+".opponent",tags.opponent(id).map(UUID::toString).orElse(""));
         journal.set(k+".inventory",Arrays.asList(p.getInventory().getContents()));
+        journal.set(k+".held-slot",p.getInventory().getHeldItemSlot());
+        journal.set(k+".health",Math.max(0.1,Math.min(p.getHealth(),plugin.getConfig().getDouble("combat-logging.body.health",20))));
         if(!save())return;
         p.getInventory().clear();p.getInventory().setArmorContents(new ItemStack[4]);p.getInventory().setItemInOffHand(null);
         p.saveData();
@@ -58,16 +61,22 @@ final class CombatLogout implements Listener, Runnable {
     private void spawn(UUID id){
         if(locked||bodies.containsKey(id))return;
         String k=key(id);Location at=journal.getLocation(k+".location");
-        if(at==null||at.getWorld()==null||!at.getWorld().isChunkLoaded(at.getBlockX()>>4,at.getBlockZ()>>4))return;
+        if(at==null||at.getWorld()==null)return;
+        if(!tickets.containsKey(id)){Chunk chunk=at.getChunk();chunk.addPluginChunkTicket(plugin);tickets.put(id,chunk);}
         ArmorStand stand=at.getWorld().spawn(at,ArmorStand.class,s->{
             s.setPersistent(false);s.setGravity(false);s.setArms(true);s.setBasePlate(false);
-            s.setCustomName(journal.getString(k+".name","Player")+" (Disconnected)");s.setCustomNameVisible(true);
+            s.setCustomName(org.bukkit.ChatColor.translateAlternateColorCodes('&',plugin.getConfig().getString("combat-logging.body.name","&c%player% &7(Disconnected)").replace("%player%",journal.getString(k+".name","Player"))));s.setCustomNameVisible(true);
             s.getPersistentDataContainer().set(marker,PersistentDataType.STRING,id.toString());
+            s.setHealth(Math.max(0.1,Math.min(s.getMaxHealth(),journal.getDouble(k+".health",20))));
+            if(plugin.getConfig().getBoolean("combat-logging.body.show-equipment",true)){
+                ItemStack[] gear=items(k);var eq=s.getEquipment();
+                if(eq!=null&&gear.length>=41){eq.setBoots(gear[36]);eq.setLeggings(gear[37]);eq.setChestplate(gear[38]);eq.setHelmet(gear[39]);eq.setItemInOffHand(gear[40]);eq.setItemInMainHand(gear[Math.max(0,Math.min(8,journal.getInt(k+".held-slot")))]);}
+            }
             for(EquipmentSlot slot:EquipmentSlot.values())try{s.addEquipmentLock(slot,ArmorStand.LockType.ADDING_OR_CHANGING);s.addEquipmentLock(slot,ArmorStand.LockType.REMOVING_OR_CHANGING);}catch(IllegalArgumentException ignored){}
         });
         bodies.put(id,stand);
     }
-    private void remove(UUID id){ArmorStand s=bodies.remove(id);if(s!=null)s.remove();}
+    private void remove(UUID id){ArmorStand s=bodies.remove(id);if(s!=null)s.remove();Chunk chunk=tickets.remove(id);if(chunk!=null&&!tickets.containsValue(chunk))chunk.removePluginChunkTicket(plugin); }
     private ItemStack[] items(String k){
         List<?> list=journal.getList(k+".inventory",List.of());ItemStack[] result=new ItemStack[list.size()];
         for(int i=0;i<list.size();i++)if(list.get(i) instanceof ItemStack stack)result[i]=stack.clone();
@@ -93,18 +102,19 @@ final class CombatLogout implements Listener, Runnable {
         Location at=journal.getLocation(k+".location");
         if(at==null||at.getWorld()==null||!p.teleport(at)){p.kickPlayer("Combat logout location unavailable.");return;}
         journal.set(k+".state","RESTORING");if(!save()){p.kickPlayer("Combat logout recovery unavailable.");return;}
-        p.getInventory().setContents(items(k));p.saveData();String opponent=journal.getString(k+".opponent","");
+        p.getInventory().setContents(items(k));p.setHealth(Math.max(0.1,Math.min(p.getMaxHealth(),journal.getDouble(k+".health",p.getHealth()))));p.saveData();String opponent=journal.getString(k+".opponent","");
         journal.set(k,null);if(!save()){p.kickPlayer("Combat logout recovery unavailable.");return;}
-        try{Player other=Bukkit.getPlayer(UUID.fromString(opponent));if(other!=null)tags.tag(other,p);}catch(IllegalArgumentException ignored){}
+        try{plugin.restoreLogoutTag(p,UUID.fromString(opponent));}catch(IllegalArgumentException ignored){}
     }
     private void finish(UUID id){
         String k=key(id);
         if(locked||!"ESCROW".equals(journal.getString(k+".state")))return;
         Location at=journal.getLocation(k+".location");if(at==null||at.getWorld()==null)return;
+        if(!tickets.containsKey(id)){Chunk chunk=at.getChunk();chunk.addPluginChunkTicket(plugin);tickets.put(id,chunk);}
         if(!at.getWorld().isChunkLoaded(at.getBlockX()>>4,at.getBlockZ()>>4))return;
         journal.set(k+".state","DROPPING");if(!save())return;
-        remove(id);
         for(ItemStack item:items(k))if(item!=null&&!item.getType().isAir())at.getWorld().dropItemNaturally(at,item);
+        remove(id);
         journal.set(k+".state","DEAD");journal.set(k+".inventory",null);save();
     }
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
@@ -115,7 +125,7 @@ final class CombatLogout implements Listener, Runnable {
         if(!(e instanceof EntityDamageByEntityEvent by))return;
         if(!(by.getDamager() instanceof Player)&&!(by.getDamager() instanceof Projectile pr&&pr.getShooter() instanceof Player))return;
         double health=s.getHealth()-e.getFinalDamage();
-        if(health<=0)finish(id);else s.setHealth(health);
+        if(health<=0)finish(id);else {journal.set(key(id)+".health",health);if(save())s.setHealth(health);}
     }
     @EventHandler public void manipulate(PlayerArmorStandManipulateEvent e){if(owner(e.getRightClicked())!=null)e.setCancelled(true);}
     @EventHandler public void death(EntityDeathEvent e){UUID id=owner(e.getEntity());if(id!=null){e.getDrops().clear();e.setDroppedExp(0);bodies.remove(id);}}
@@ -128,5 +138,5 @@ final class CombatLogout implements Listener, Runnable {
             if(System.currentTimeMillis()>=journal.getLong(k+".deadline"))finish(id);else spawn(id);
         }catch(RuntimeException e){plugin.getLogger().warning("Combat logout recovery: "+e.getMessage());}
     }
-    void shutdown(){for(UUID id:new HashSet<>(bodies.keySet()))remove(id);}
+    void shutdown(){for(UUID id:new HashSet<>(tickets.keySet()))remove(id);for(UUID id:new HashSet<>(bodies.keySet()))remove(id);}
 }

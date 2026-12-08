@@ -41,6 +41,8 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
     private FactionFlightController factionFlight;
     private CombatTagService service;
     private BukkitTask maintenanceTask;
+    private CombatLogout logout;
+    private BukkitTask logoutTask;
 
     @Override
     public void onEnable() {
@@ -74,6 +76,9 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
         );
 
         getServer().getPluginManager().registerEvents(this, this);
+        logout = new CombatLogout(this, service);
+        getServer().getPluginManager().registerEvents(logout, this);
+        logoutTask = getServer().getScheduler().runTaskTimer(this, logout, 1L, 20L);
 
         maintenanceTask = getServer().getScheduler().runTaskTimer(
                 this, service::maintenance, 1L, Math.max(1L, getConfig().getLong("actionbar.refresh-ticks", 20L)));
@@ -84,6 +89,8 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         if (maintenanceTask != null) maintenanceTask.cancel();
+        if (logoutTask != null) logoutTask.cancel();
+        if (logout != null) logout.shutdown();
         getServer().getServicesManager().unregisterAll(this);
 
         if (core != null) {

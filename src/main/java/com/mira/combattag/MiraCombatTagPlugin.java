@@ -142,6 +142,24 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
         long expires=System.currentTimeMillis()+Math.max(1L,getConfig().getLong("tag-duration-seconds",30L))*1000L;
         service.tagOne(player,opponent,Objects.toString(Bukkit.getOfflinePlayer(opponent).getName(),"Unknown"),expires);
     }
+    private Object factionDeathProvider(){
+        var provider=Bukkit.getServicesManager().getRegistration(MiraFactionsApi.class);
+        return provider==null?null:provider.getPlugin();
+    }
+    boolean offlineDeathReady(){
+        Object provider=factionDeathProvider();if(provider==null)return false;
+        try{provider.getClass().getMethod("recordOfflineCombatDeath",UUID.class);return true;}catch(ReflectiveOperationException e){return false;}
+    }
+    void recordOfflineDeath(UUID victim,UUID killer){
+        Object provider=factionDeathProvider();
+        try{provider.getClass().getMethod("recordOfflineCombatDeath",UUID.class).invoke(provider,victim);}
+        catch(ReflectiveOperationException e){throw new IllegalStateException("Offline faction death integration unavailable",e);}
+        Bukkit.getOfflinePlayer(victim).incrementStatistic(org.bukkit.Statistic.DEATHS);
+        if(killer!=null&&!killer.equals(victim)){
+            Bukkit.getOfflinePlayer(killer).incrementStatistic(org.bukkit.Statistic.PLAYER_KILLS);
+            Bukkit.getOfflinePlayer(killer).incrementStatistic(org.bukkit.Statistic.KILL_ENTITY,org.bukkit.entity.EntityType.PLAYER);
+        }
+    }
     boolean canAttackLogout(Player attacker,UUID owner,org.bukkit.Location at) {
         if(factions.isSafeZone(at)||safeZone(attacker))return false;
         var a=factions.factionId(attacker.getUniqueId());var b=factions.factionId(owner);

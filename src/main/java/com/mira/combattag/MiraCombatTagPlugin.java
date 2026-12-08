@@ -159,6 +159,11 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
             Bukkit.getOfflinePlayer(killer).incrementStatistic(org.bukkit.Statistic.PLAYER_KILLS);
             Bukkit.getOfflinePlayer(killer).incrementStatistic(org.bukkit.Statistic.KILL_ENTITY,org.bukkit.entity.EntityType.PLAYER);
         }
+        var scoreboard=Bukkit.getPluginManager().getPlugin("ValkyriaScoreboard");
+        if(scoreboard!=null&&scoreboard.isEnabled()){
+            try{scoreboard.getClass().getMethod("recordOfflineCombatDeath",UUID.class,UUID.class).invoke(scoreboard,victim,killer);}
+            catch(ReflectiveOperationException e){getLogger().warning("Offline killstreak integration unavailable: "+e.getMessage());}
+        }
     }
     boolean canAttackLogout(Player attacker,UUID owner,org.bukkit.Location at) {
         if(factions.isSafeZone(at)||safeZone(attacker))return false;

@@ -8,7 +8,14 @@ description: Rolling PvP combat tags, command lockdown and MiraFly shutdown for 
 depend: [MiraCore, MiraFactions]
 softdepend: [MiraFly]
 
+commands:
+  combatlogout:
+    description: Inspect and reconcile combat logout transactions
+    permission: valkyriacombattag.recovery
+
 permissions:
+  valkyriacombattag.recovery:
+    default: op
   miracombattag.bypass.commands:
     description: Allows commands while combat tagged.
     default: op

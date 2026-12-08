@@ -94,11 +94,11 @@ final class CombatLogout implements Listener, Runnable {
         if(state.equals("DEAD")){
             p.getInventory().clear();p.getInventory().setArmorContents(new ItemStack[4]);p.getInventory().setItemInOffHand(null);
             p.saveData();
-            String killerId=journal.getString(k+".killer","");
-            journal.set(k+".state","DEATH_PENDING");if(!save()){p.kickPlayer("Combat logout recovery unavailable.");return;}
             tags.clear(id);
-            try{Player killer=Bukkit.getPlayer(UUID.fromString(killerId));if(killer!=null)p.setKiller(killer);}catch(IllegalArgumentException ignored){}
-            p.setHealth(0);
+            Location spawn=p.getRespawnLocation();
+            if(spawn==null)spawn=Bukkit.getWorlds().getFirst().getSpawnLocation();
+            if(!p.teleport(spawn)){p.kickPlayer("Combat logout respawn unavailable.");return;}
+            p.setHealth(p.getMaxHealth());p.setFoodLevel(20);p.setFireTicks(0);
             p.saveData();journal.set(k,null);save();return;
         }
         if(!state.equals("ESCROW")){p.kickPlayer("Unknown combat logout recovery state.");return;}
@@ -111,18 +111,28 @@ final class CombatLogout implements Listener, Runnable {
         journal.set(k,null);if(!save()){p.kickPlayer("Combat logout recovery unavailable.");return;}
         try{plugin.restoreLogoutTag(p,UUID.fromString(opponent));}catch(IllegalArgumentException ignored){}
     }
-    private void finish(UUID id){finish(id,null);}
+    private void finish(UUID id){
+        UUID opponent=null;
+        try{opponent=UUID.fromString(journal.getString(key(id)+".opponent",""));}catch(IllegalArgumentException ignored){}
+        finish(id,opponent);
+    }
     private void finish(UUID id,UUID killer){
         String k=key(id);
         if(locked||!"ESCROW".equals(journal.getString(k+".state")))return;
         Location at=journal.getLocation(k+".location");if(at==null||at.getWorld()==null)return;
         if(!tickets.containsKey(id)){Chunk chunk=at.getChunk();chunk.addPluginChunkTicket(plugin);tickets.put(id,chunk);}
         if(!at.getWorld().isChunkLoaded(at.getBlockX()>>4,at.getBlockZ()>>4))return;
+        if(!plugin.offlineDeathReady()){plugin.getLogger().severe("Combat logout cannot settle until updated ValkyriaFactions is installed.");return;}
         journal.set(k+".state","DROPPING");
         journal.set(k+".killer",killer==null?null:killer.toString());if(!save())return;
         for(ItemStack item:items(k))if(item!=null&&!item.getType().isAir())at.getWorld().dropItemNaturally(at,item);
         remove(id);
-        journal.set(k+".state","DEAD");journal.set(k+".inventory",null);save();
+        journal.set(k+".state","DEATH_PENDING");journal.set(k+".inventory",null);if(!save())return;
+        try{
+            plugin.recordOfflineDeath(id,killer);
+            tags.clear(id);
+            journal.set(k+".state","DEAD");save();
+        }catch(RuntimeException failure){plugin.getLogger().severe("Combat logout statistics reconciliation required for "+id+": "+failure);}
     }
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void damage(EntityDamageEvent e){
@@ -167,7 +177,7 @@ final class CombatLogout implements Listener, Runnable {
         String action=args[2].toLowerCase(Locale.ROOT);
         if(action.equals("restore-escrow")&&Set.of("PREPARED","RESTORING").contains(state)&&items(k).length==41){journal.set(k+".state","ESCROW");journal.set(k+".deadline",System.currentTimeMillis()+120000);}
         else if(action.equals("keep-player")&&Set.of("PREPARED","RESTORING","DEATH_PENDING").contains(state))journal.set(k,null);
-        else if(action.equals("mark-dead")&&state.equals("DROPPING")){journal.set(k+".state","DEAD");journal.set(k+".inventory",null);}
+        else if(action.equals("mark-dead")&&Set.of("DROPPING","DEATH_PENDING").contains(state)){journal.set(k+".state","DEAD");journal.set(k+".inventory",null);}
         else{sender.sendMessage("Resolution not permitted for this state.");return true;}
         if(save()){remove(id);plugin.getLogger().warning("Combat logout recovery "+sender.getName()+" "+id+" "+state+" -> "+action);sender.sendMessage("Resolution saved. Ensure player data and world drops were reconciled before allowing login.");}
         else sender.sendMessage("Save failed; journal locked.");

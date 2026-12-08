@@ -1,6 +1,6 @@
 # ValkyriaCombatTag
 
-Rolling PvP combat tags, command lockdown and MiraFly shutdown for the Mira ecosystem.
+Rolling PvP combat tags, combat logout bodies, command lockdown and flight shutdown for Valkyria.
 
 ## Downloads and compatibility
 
@@ -9,7 +9,7 @@ Rolling PvP combat tags, command lockdown and MiraFly shutdown for the Mira ecos
 | **Paper 1.18.2** | 17 | `MiraCombattag_1.18.2.jar` | [Download 1.18.2 JAR](https://github.com/FiveSOCE/Valkyria-Combat-tag/releases/download/dev-1.18.2/MiraCombattag_1.18.2.jar) |
 | **Paper 1.21.11–26.3** | Java 21 baseline; Paper 26.3 requires Java 25 | `ValkyriaCombatTag_1.21.11-26.3.jar` | [Download modern JAR](https://github.com/FiveSOCE/Valkyria-Combat-tag/releases/download/valkyria-modern-1.21.11-26.3/ValkyriaCombatTag_1.21.11-26.3.jar) |
 
-**Build status:** Latest QOL source `57a0e5e` passed [CI run 47662687296](https://github.com/FiveSOCE/Valkyria-Combat-tag/actions/runs/47662687296) and the modern JAR is published. Release asset SHA-256: `4af0d446486479d46aa8f809f2e5ead303d5a444e70f0853bc8d69cf3d462684`. In-game testing remains outstanding.
+**Build status:** Source `feb319b` passed [CI run 47955760168](https://github.com/FiveSOCE/Valkyria-Combat-tag/actions/runs/47955760168); published asset SHA-256: `c9931271f29672fa9845dff78671ac36ef6f442e5f9c2cae0db135fb6b12367d`.
 
 **Installation:** Back up plugin data, remove older JAR copies and install only the build matching your server. Never install both builds together.
 
@@ -17,7 +17,7 @@ Rolling PvP combat tags, command lockdown and MiraFly shutdown for the Mira ecos
 
 ## Teleport request restrictions
 
-While combat tagged, players cannot send, accept, decline or cancel teleport requests using the covered Essentials command roots and aliases, including namespaced commands and Core chat buttons. These restrictions override the normal command bypass permission and configurable allowlist. The default tag duration is 60 seconds; backpack remains allowed by the default configuration.
+While combat tagged, players cannot send, accept, decline or cancel teleport requests using the covered Essentials command roots and aliases, including namespaced commands and Core chat buttons. These restrictions override the normal command bypass permission and configurable allowlist. The default tag duration is 30 seconds; backpack remains allowed by the default configuration.
 
 ## Dependencies and installation
 
@@ -37,7 +37,7 @@ When actual uncancelled PvP damage occurs:
 - the attacking player is tagged
 - both players receive the same full combat duration
 - another qualifying PvP hit refreshes both players back to the full duration
-- default duration is 60 seconds
+- default duration is 30 seconds
 
 MiraCombatTag only reacts after Bukkit/Paper reports real damage. Cancelled attacks and zero-damage hits do not create combat state.
 
@@ -55,7 +55,7 @@ WarZones and normal faction/wilderness territory remain tag-enabled.
 
 While tagged, normal players cannot use commands.
 
-The default `commands.allowed-while-tagged` list is empty. Every attempted command is cancelled before normal command handling and the player receives the configurable `messages.command-blocked` response, including the remaining combat seconds.
+The default `commands.allowed-while-tagged` list contains `backpack`. Every attempted command is cancelled before normal command handling and the player receives the configurable `messages.command-blocked` response, including the remaining combat seconds.
 
 Server operators have `miracombattag.bypass.commands` by default for administration/testing. This bypass affects command blocking only; it does not prevent the player from entering combat state.
 
@@ -109,10 +109,10 @@ PvP tag applications are also recorded through MiraCore audit history.
 Default configuration:
 
 ```yaml
-tag-duration-seconds: 10
+tag-duration-seconds: 30
 
 commands:
-  allowed-while-tagged: []
+  allowed-while-tagged: [backpack]
 
 messages:
   enter: "&cYou are now in combat with &f%opponent%&c for &f%seconds%s&c."
@@ -132,3 +132,10 @@ messages:
 ## Modern installation
 
 Fresh Valkyria data directory; no automatic legacy data import. Legacy Java integration contracts and permission nodes remain available during the coordinated rebrand. Never install both plugin JARs.
+
+
+## Combat logout and restrictions
+
+Combat logging is disabled by default. When enabled, a tagged disconnect creates a stationary armour stand with copied gear and persistent health. The inventory is escrowed in combat-logout.yml. The body can be killed or expires after 120 seconds; drops, offline faction power loss and Minecraft statistics are processed at settlement, not on reconnect. Timeout credits the last opponent. Install the updated ValkyriaFactions alongside this release; updated ValkyriaScoreboard receives immediate killstreak updates. Reconnection before expiry restores stored inventory and remaining body health. Ambiguous transactions require manual reconciliation.
+
+`/combatlogout list`, `/combatlogout inspect <uuid>`, `/combatlogout resolve <uuid> <keep-player|restore-escrow|mark-dead> confirm` require `valkyriacombattag.recovery` (op by default). Reconcile player data and drops before resolving; preserve the journal. Elytra, fireworks and chorus fruit are independently configurable restrictions. Teleport, utility and economy commands are blocked even with normal command bypass; backpacks are allowed by default. Actionbar shows opponent and remaining seconds.

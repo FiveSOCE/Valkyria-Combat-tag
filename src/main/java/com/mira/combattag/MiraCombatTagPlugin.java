@@ -137,6 +137,10 @@ public class MiraCombatTagPlugin extends JavaPlugin implements Listener {
         disableFly(event.getPlayer(), false);
     }
 
+    void restoreLogoutTag(Player player, UUID opponent) {
+        long expires=System.currentTimeMillis()+Math.max(1L,getConfig().getLong("tag-duration-seconds",30L))*1000L;
+        service.tagOne(player,opponent,Objects.toString(Bukkit.getOfflinePlayer(opponent).getName(),"Unknown"),expires);
+    }
     private Player resolvePlayerSource(Entity damager) {
         if (damager instanceof Player player) return player;
 

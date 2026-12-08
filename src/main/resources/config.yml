@@ -28,3 +28,8 @@ combat-logging:
     health: 20
     name: '&c%player% &7(Disconnected)'
     show-equipment: true
+
+restrictions:
+  elytra: true
+  fireworks: true
+  chorus-fruit: true

@@ -1,0 +1,132 @@
+package com.mira.combattag;
+
+import com.mira.combattag.api.CombatTagApi;
+import org.bukkit.*;
+import org.bukkit.entity.*;
+import org.bukkit.event.*;
+import org.bukkit.event.entity.*;
+import org.bukkit.event.player.*;
+import org.bukkit.inventory.*;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.persistence.PersistentDataType;
+import java.util.*;
+import java.nio.file.*;
+import java.io.*;
+
+final class CombatLogout implements Listener, Runnable {
+    private final MiraCombatTagPlugin plugin;
+    private final CombatTagApi tags;
+    private final NamespacedKey marker;
+    private final File file;
+    private final YamlConfiguration journal = new YamlConfiguration();
+    private final Map<UUID,ArmorStand> bodies=new HashMap<>();
+    private boolean locked;
+    CombatLogout(MiraCombatTagPlugin plugin, CombatTagApi tags){
+        this.plugin=plugin;this.tags=tags;marker=new NamespacedKey(plugin,"logout_body");
+        file=new File(plugin.getDataFolder(),"combat-logout.yml");
+        try{if(file.exists())journal.load(file);}catch(Exception e){locked=true;plugin.getLogger().severe("Combat logout journal unreadable: "+e);}
+    }
+    private boolean save(){
+        if(locked)return false;
+        Path temp=null;
+        try{
+            Files.createDirectories(file.toPath().toAbsolutePath().getParent());
+            temp=Files.createTempFile(file.toPath().toAbsolutePath().getParent(),"logout-",".tmp");
+            try(FileOutputStream out=new FileOutputStream(temp.toFile())){out.write(journal.saveToString().getBytes(java.nio.charset.StandardCharsets.UTF_8));out.getFD().sync();}
+            Files.move(temp,file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);return true;
+        }catch(Exception e){locked=true;plugin.getLogger().severe("Combat logout locked after save failure: "+e);return false;}
+        finally{if(temp!=null)try{Files.deleteIfExists(temp);}catch(IOException ignored){}}
+    }
+    private String key(UUID id){return "players."+id;}
+    private boolean enabled(){return plugin.getConfig().getBoolean("combat-logging.enabled",false);}
+    private UUID owner(Entity entity){String id=entity.getPersistentDataContainer().get(marker,PersistentDataType.STRING);try{return id==null?null:UUID.fromString(id);}catch(IllegalArgumentException e){return null;}}
+    @EventHandler(priority=EventPriority.MONITOR)
+    public void quit(PlayerQuitEvent event){
+        Player p=event.getPlayer();UUID id=p.getUniqueId();String k=key(id);
+        if(!enabled()||locked||p.isDead()||p.getGameMode()!=GameMode.SURVIVAL||!tags.inCombat(id)||journal.contains(k))return;
+        journal.set(k+".state","PREPARED");
+        journal.set(k+".location",p.getLocation());
+        journal.set(k+".name",p.getName());
+        journal.set(k+".deadline",System.currentTimeMillis()+Math.max(1,Math.min(3600,plugin.getConfig().getLong("combat-logging.timeout-seconds",120)))*1000L);
+        journal.set(k+".opponent",tags.opponent(id).map(UUID::toString).orElse(""));
+        journal.set(k+".inventory",Arrays.asList(p.getInventory().getContents()));
+        if(!save())return;
+        p.getInventory().clear();p.getInventory().setArmorContents(new ItemStack[4]);p.getInventory().setItemInOffHand(null);
+        p.saveData();
+        journal.set(k+".state","ESCROW");if(save())spawn(id);
+    }
+    private void spawn(UUID id){
+        if(locked||bodies.containsKey(id))return;
+        String k=key(id);Location at=journal.getLocation(k+".location");
+        if(at==null||at.getWorld()==null||!at.getWorld().isChunkLoaded(at.getBlockX()>>4,at.getBlockZ()>>4))return;
+        ArmorStand stand=at.getWorld().spawn(at,ArmorStand.class,s->{
+            s.setPersistent(false);s.setGravity(false);s.setArms(true);s.setBasePlate(false);
+            s.setCustomName(journal.getString(k+".name","Player")+" (Disconnected)");s.setCustomNameVisible(true);
+            s.getPersistentDataContainer().set(marker,PersistentDataType.STRING,id.toString());
+            for(EquipmentSlot slot:EquipmentSlot.values())try{s.addEquipmentLock(slot,ArmorStand.LockType.ADDING_OR_CHANGING);s.addEquipmentLock(slot,ArmorStand.LockType.REMOVING_OR_CHANGING);}catch(IllegalArgumentException ignored){}
+        });
+        bodies.put(id,stand);
+    }
+    private void remove(UUID id){ArmorStand s=bodies.remove(id);if(s!=null)s.remove();}
+    private ItemStack[] items(String k){
+        List<?> list=journal.getList(k+".inventory",List.of());ItemStack[] result=new ItemStack[list.size()];
+        for(int i=0;i<list.size();i++)if(list.get(i) instanceof ItemStack stack)result[i]=stack.clone();
+        return result;
+    }
+    @EventHandler(priority=EventPriority.LOWEST)
+    public void join(PlayerJoinEvent e){
+        Player p=e.getPlayer();UUID id=p.getUniqueId();String k=key(id);
+        if(locked){p.kickPlayer("Combat logout recovery unavailable. Contact staff.");return;}
+        String state=journal.getString(k+".state","");if(state.isEmpty())return;
+        remove(id);
+        if(state.equals("PREPARED")||state.equals("RESTORING")||state.equals("DROPPING")){
+            p.kickPlayer("Combat logout transaction requires staff reconciliation.");return;
+        }
+        if(state.equals("DEAD")){
+            p.getInventory().clear();p.getInventory().setArmorContents(new ItemStack[4]);p.getInventory().setItemInOffHand(null);
+            p.saveData();journal.set(k,null);if(!save()){p.kickPlayer("Combat logout recovery unavailable.");return;}
+            p.setHealth(0);return;
+        }
+        if(!state.equals("ESCROW")){p.kickPlayer("Unknown combat logout recovery state.");return;}
+        if(System.currentTimeMillis()>=journal.getLong(k+".deadline")){finish(id);p.kickPlayer("Combat logout expired. Reconnect to respawn.");return;}
+        if(Arrays.stream(p.getInventory().getContents()).anyMatch(i->i!=null&&!i.getType().isAir())){p.kickPlayer("Combat logout inventory conflict. Contact staff.");return;}
+        Location at=journal.getLocation(k+".location");
+        if(at==null||at.getWorld()==null||!p.teleport(at)){p.kickPlayer("Combat logout location unavailable.");return;}
+        journal.set(k+".state","RESTORING");if(!save()){p.kickPlayer("Combat logout recovery unavailable.");return;}
+        p.getInventory().setContents(items(k));p.saveData();String opponent=journal.getString(k+".opponent","");
+        journal.set(k,null);if(!save()){p.kickPlayer("Combat logout recovery unavailable.");return;}
+        try{Player other=Bukkit.getPlayer(UUID.fromString(opponent));if(other!=null)tags.tag(other,p);}catch(IllegalArgumentException ignored){}
+    }
+    private void finish(UUID id){
+        String k=key(id);
+        if(locked||!"ESCROW".equals(journal.getString(k+".state")))return;
+        Location at=journal.getLocation(k+".location");if(at==null||at.getWorld()==null)return;
+        if(!at.getWorld().isChunkLoaded(at.getBlockX()>>4,at.getBlockZ()>>4))return;
+        journal.set(k+".state","DROPPING");if(!save())return;
+        remove(id);
+        for(ItemStack item:items(k))if(item!=null&&!item.getType().isAir())at.getWorld().dropItemNaturally(at,item);
+        journal.set(k+".state","DEAD");journal.set(k+".inventory",null);save();
+    }
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
+    public void damage(EntityDamageEvent e){
+        UUID id=owner(e.getEntity());if(id==null)return;
+        e.setCancelled(true);
+        if(locked||!(e.getEntity() instanceof ArmorStand s))return;
+        if(!(e instanceof EntityDamageByEntityEvent by))return;
+        if(!(by.getDamager() instanceof Player)&&!(by.getDamager() instanceof Projectile pr&&pr.getShooter() instanceof Player))return;
+        double health=s.getHealth()-e.getFinalDamage();
+        if(health<=0)finish(id);else s.setHealth(health);
+    }
+    @EventHandler public void manipulate(PlayerArmorStandManipulateEvent e){if(owner(e.getRightClicked())!=null)e.setCancelled(true);}
+    @EventHandler public void death(EntityDeathEvent e){UUID id=owner(e.getEntity());if(id!=null){e.getDrops().clear();e.setDroppedExp(0);bodies.remove(id);}}
+    @Override public void run(){
+        if(locked)return;var root=journal.getConfigurationSection("players");if(root==null)return;
+        for(String raw:new HashSet<>(root.getKeys(false)))try{
+            UUID id=UUID.fromString(raw);String k=key(id);if(!"ESCROW".equals(journal.getString(k+".state")))continue;
+            if(Bukkit.getPlayer(id)!=null)continue;
+            ArmorStand stand=bodies.get(id);if(stand!=null&&!stand.isValid())bodies.remove(id);
+            if(System.currentTimeMillis()>=journal.getLong(k+".deadline"))finish(id);else spawn(id);
+        }catch(RuntimeException e){plugin.getLogger().warning("Combat logout recovery: "+e.getMessage());}
+    }
+    void shutdown(){for(UUID id:new HashSet<>(bodies.keySet()))remove(id);}
+}

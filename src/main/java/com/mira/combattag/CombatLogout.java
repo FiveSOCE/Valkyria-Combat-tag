@@ -38,6 +38,23 @@ final class CombatLogout implements Listener, Runnable {
         }catch(Exception e){locked=true;plugin.getLogger().severe("Combat logout locked after save failure: "+e);return false;}
         finally{if(temp!=null)try{Files.deleteIfExists(temp);}catch(IOException ignored){}}
     }
+    private org.bukkit.plugin.Plugin twilight(){return Bukkit.getPluginManager().getPlugin("ValkyriaTwilight");}
+    private Object twilightCall(String method,Class<?>[] types,Object... args){
+        var t=twilight();if(t==null||!t.isEnabled())throw new IllegalStateException("Twilight unavailable");
+        try{return t.getClass().getMethod(method,types).invoke(t,args);}
+        catch(ReflectiveOperationException e){throw new IllegalStateException("Twilight bridge "+method+" failed",e);}
+    }
+    private boolean isTwilight(Location at){
+        var t=twilight();if(t==null)return false;
+        if(t instanceof org.bukkit.plugin.java.JavaPlugin jp&&at!=null&&at.getWorld()!=null&&at.getWorld().getName().equals(jp.getConfig().getString("world")))return true;
+        return false;
+    }
+    private boolean twilightEscrow(String k){return journal.getBoolean(k+".twilight",false)||isTwilight(journal.getLocation(k+".location"));}
+    private boolean restore(Player p,Location at,boolean dead,boolean twilight){
+        if(!twilight)return at!=null&&p.teleport(at);
+        try{return Boolean.TRUE.equals(twilightCall("restoreTwilightLogout",new Class<?>[]{Player.class,Location.class,boolean.class},p,at,dead));}
+        catch(RuntimeException ex){plugin.getLogger().severe(ex.toString());return false;}
+    }
     private String key(UUID id){return "players."+id;}
     private boolean enabled(){return plugin.getConfig().getBoolean("combat-logging.enabled",false);}
     private UUID owner(Entity entity){String id=entity.getPersistentDataContainer().get(marker,PersistentDataType.STRING);try{return id==null?null:UUID.fromString(id);}catch(IllegalArgumentException e){return null;}}
@@ -47,6 +64,7 @@ final class CombatLogout implements Listener, Runnable {
         if(!enabled()||locked||p.isDead()||p.getGameMode()!=GameMode.SURVIVAL||!tags.inCombat(id)||journal.contains(k))return;
         journal.set(k+".state","PREPARED");
         journal.set(k+".location",p.getLocation());
+        journal.set(k+".twilight",isTwilight(p.getLocation()));
         journal.set(k+".name",p.getName());
         journal.set(k+".deadline",System.currentTimeMillis()+Math.max(1,Math.min(3600,plugin.getConfig().getLong("combat-logging.timeout-seconds",120)))*1000L);
         journal.set(k+".opponent",tags.opponent(id).map(UUID::toString).orElse(""));
@@ -97,7 +115,7 @@ final class CombatLogout implements Listener, Runnable {
             tags.clear(id);
             Location spawn=p.getRespawnLocation();
             if(spawn==null)spawn=Bukkit.getWorlds().getFirst().getSpawnLocation();
-            if(!p.teleport(spawn)){p.kickPlayer("Combat logout respawn unavailable.");return;}
+            if(!restore(p,spawn,true,twilightEscrow(k))){p.kickPlayer("Combat logout respawn unavailable.");return;}
             p.setHealth(p.getMaxHealth());p.setFoodLevel(20);p.setFireTicks(0);
             p.saveData();journal.set(k,null);save();return;
         }
@@ -105,7 +123,7 @@ final class CombatLogout implements Listener, Runnable {
         if(System.currentTimeMillis()>=journal.getLong(k+".deadline")){finish(id);p.kickPlayer("Combat logout expired. Reconnect to respawn.");return;}
         if(Arrays.stream(p.getInventory().getContents()).anyMatch(i->i!=null&&!i.getType().isAir())){p.kickPlayer("Combat logout inventory conflict. Contact staff.");return;}
         Location at=journal.getLocation(k+".location");
-        if(at==null||at.getWorld()==null||!p.teleport(at)){p.kickPlayer("Combat logout location unavailable.");return;}
+        if(at==null||at.getWorld()==null||!restore(p,at,false,twilightEscrow(k))){p.kickPlayer("Combat logout location unavailable.");return;}
         journal.set(k+".state","RESTORING");if(!save()){p.kickPlayer("Combat logout recovery unavailable.");return;}
         p.getInventory().setContents(items(k));p.setHealth(Math.max(0.1,Math.min(p.getMaxHealth(),journal.getDouble(k+".health",p.getHealth()))));p.saveData();String opponent=journal.getString(k+".opponent","");
         journal.set(k,null);if(!save()){p.kickPlayer("Combat logout recovery unavailable.");return;}
@@ -123,13 +141,29 @@ final class CombatLogout implements Listener, Runnable {
         if(!tickets.containsKey(id)){Chunk chunk=at.getChunk();chunk.addPluginChunkTicket(plugin);tickets.put(id,chunk);}
         if(!at.getWorld().isChunkLoaded(at.getBlockX()>>4,at.getBlockZ()>>4))return;
         if(!plugin.offlineDeathReady()){plugin.getLogger().severe("Combat logout cannot settle until updated ValkyriaFactions is installed.");return;}
+        boolean twilight=twilightEscrow(k);
+        if(twilight){
+            try{if(!Boolean.TRUE.equals(twilightCall("twilightLogoutReady",new Class<?>[]{})))return;}
+            catch(RuntimeException ex){plugin.getLogger().severe(ex.toString());return;}
+        }
         journal.set(k+".state","DROPPING");
         journal.set(k+".killer",killer==null?null:killer.toString());if(!save())return;
-        for(ItemStack item:items(k))if(item!=null&&!item.getType().isAir())at.getWorld().dropItemNaturally(at,item);
+        ItemStack[] escrow=items(k);
+        try{
+            if(twilight){
+                Object result=twilightCall("drainTwilightLogout",new Class<?>[]{ItemStack[].class},(Object)escrow);
+                if(!(result instanceof List<?> list))throw new IllegalStateException("Invalid Twilight drain result");
+                // Persist drained contents in the existing ambiguous-state journal before world drops.
+                journal.set(k+".backpack-drops",list);if(!save())return;
+                for(Object raw:list)if(raw instanceof ItemStack item&&!item.getType().isAir())at.getWorld().dropItemNaturally(at,item);
+            }
+            for(ItemStack item:escrow)if(item!=null&&!item.getType().isAir())at.getWorld().dropItemNaturally(at,item);
+        }catch(RuntimeException ex){plugin.getLogger().severe("Combat logout drop reconciliation required for "+id+": "+ex);return;}
         remove(id);
-        journal.set(k+".state","DEATH_PENDING");journal.set(k+".inventory",null);if(!save())return;
+        journal.set(k+".state","DEATH_PENDING");journal.set(k+".inventory",null);journal.set(k+".backpack-drops",null);if(!save())return;
         try{
             plugin.recordOfflineDeath(id,killer);
+            if(twilight)twilightCall("recordTwilightLogout",new Class<?>[]{UUID.class,String.class,UUID.class,Location.class},id,journal.getString(k+".name",id.toString()),killer,at);
             tags.clear(id);
             journal.set(k+".state","DEAD");save();
         }catch(RuntimeException failure){plugin.getLogger().severe("Combat logout statistics reconciliation required for "+id+": "+failure);}
@@ -144,6 +178,7 @@ final class CombatLogout implements Listener, Runnable {
         double health=s.getHealth()-e.getFinalDamage();
         Player killer=by.getDamager() instanceof Player p?p:(Player)((Projectile)by.getDamager()).getShooter();
         if(killer.getUniqueId().equals(id)||!plugin.canAttackLogout(killer,id,s.getLocation()))return;
+        if(twilightEscrow(key(id))){try{if(!Boolean.TRUE.equals(twilightCall("canAttackTwilightLogout",new Class<?>[]{Player.class,UUID.class,Location.class},killer,id,s.getLocation())))return;}catch(RuntimeException ex){return;}}
         if(health<=0)finish(id,killer.getUniqueId());else {journal.set(key(id)+".health",health);if(save())s.setHealth(health);}
     }
     @EventHandler public void manipulate(PlayerArmorStandManipulateEvent e){if(owner(e.getRightClicked())!=null)e.setCancelled(true);}
